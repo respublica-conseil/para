@@ -3,12 +3,36 @@ module Para
     class UndefinedComponentTypeError < StandardError; end
     class ComponentTooDeepError < StandardError; end
 
+    # Errors that signal the cached component state went stale, usually after a
+    # schema migration, a database reset or when a component class was unloaded
+    # by the code reloader. When one of these is raised while resolving a
+    # component, we reset the caches (and optionally reload the tree) and retry
+    # instead of letting it bubble up and break rails commands or the server.
+    #
+    RELOADABLE_ERRORS = [
+      ActiveRecord::RecordNotFound,
+      ActiveRecord::StatementInvalid,
+      ActiveRecord::SubclassNotFound,
+      ActiveModel::MissingAttributeError,
+      NameError
+    ].freeze
+
+    # Path to the app's `config/components.rb`, set by the engine. Used to
+    # rebuild the components tree when auto-reloading after a stale lookup.
+    #
+    attr_accessor :components_config_path
+
     def draw(&block)
       return unless components_installed?
 
       Para::LogConfig.with_log_level(:fatal) do
         log_level = Rails.logger.level
         Rails.logger.level = :fatal
+
+        # Reset any previously drawn definitions so re-drawing (e.g. on reload)
+        # rebuilds a clean tree instead of appending duplicates.
+        @sections = []
+        reset!
 
         eager_load_components!
         instance_eval(&block)
@@ -25,11 +49,43 @@ module Para
     end
 
     def method_missing(method, *args, &block)
-      if (component = component_for(method))
+      if (component = resolve_component(method))
         component.tap(&ActiveDecorator::Decorator.instance.method(:decorate))
       else
         super
       end
+    end
+
+    def respond_to_missing?(method, include_private = false)
+      # Answer respond_to? from the current state only: never trigger a reload
+      # just to probe whether a component exists.
+      !resolve_component(method, reload: false).nil? || super
+    end
+
+    # Clears the memoized identifier -> database id maps and the per-request
+    # resolved instance caches, so the next lookup rebuilds against fresh data.
+    # Keeps the in-memory section/component definitions (pure Ruby, schema
+    # independent) untouched.
+    #
+    def reset!
+      @sections_ids_hash = nil
+      @components_ids_hash = nil
+      RequestStore.store[:components_cache] = nil
+      RequestStore.store[:sections_cache] = nil
+    end
+
+    # Re-runs the app's `config/components.rb` to rebuild the whole components
+    # tree from scratch. Returns true on success, false if the file is missing
+    # or the reload itself fails (e.g. schema still mid-migration).
+    #
+    def reload!
+      path = components_config_path
+      return false unless path && File.exist?(path.to_s)
+
+      load(path.to_s)
+      true
+    rescue *RELOADABLE_ERRORS
+      false
     end
 
     def section_for(identifier)
@@ -42,6 +98,34 @@ module Para
                                        Para::ComponentSection.find_by(identifier: identifier)
                                      end
       end
+    end
+
+    # Resolves a component by identifier while healing stale caches. It covers
+    # both failure modes seen after a schema migration or a code reload:
+    #
+    #   * `component_for` raises a RELOADABLE_ERROR (stale id, missing column,
+    #     unloaded STI subclass) ;
+    #   * `component_for` returns nil because the ids hash is empty/stale, which
+    #     would otherwise surface as `undefined method 'xxx'` from method_missing.
+    #
+    # On the first failure it resets the caches and -- in auto-reload mode --
+    # rebuilds the tree from config/components.rb, then retries once. If the
+    # component still can't be found it returns nil, letting method_missing
+    # raise the usual NoMethodError for genuinely unknown components.
+    #
+    def resolve_component(identifier, reload: true, retried: false)
+      component = component_for(identifier)
+      return component if component
+      return nil if retried || !reload
+
+      heal_components_cache!
+      resolve_component(identifier, reload: reload, retried: true)
+    rescue *RELOADABLE_ERRORS => error
+      return nil if retried || !reload
+
+      log_components_failure(error)
+      heal_components_cache!
+      resolve_component(identifier, reload: reload, retried: true)
     end
 
     def component_for(identifier)
@@ -82,6 +166,21 @@ module Para
     end
 
     private
+
+    # Drops the stale caches and, when auto-reload is enabled, rebuilds the
+    # whole components tree before the lookup is retried.
+    #
+    def heal_components_cache!
+      reset!
+      reload! if Para.config.components_auto_reload
+    end
+
+    def log_components_failure(error)
+      Rails.logger.warn(
+        "Para components lookup failed (#{error.class}: #{error.message}).\n" \
+        'Resetting the components cache and retrying.'
+      )
+    end
 
     def build
       sections.each_with_index do |section, index|

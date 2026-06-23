@@ -25,6 +25,15 @@ module Para
     mattr_accessor :components_directory
     @@para_components_directory = 'components'
 
+    # When a `Para.components.xxx` lookup hits a stale cache (after a schema
+    # migration, a database reset or a code reload), Para resets its caches and
+    # -- with auto-reload enabled -- re-runs `config/components.rb` to rebuild
+    # the whole tree before retrying, so the lookup recovers transparently
+    # instead of raising. Enabled by default; set to false to opt out.
+    #
+    mattr_accessor :components_auto_reload
+    @@components_auto_reload = true
+
     mattr_reader :plugins
     @@plugins = Para::Plugins::Set.new
 

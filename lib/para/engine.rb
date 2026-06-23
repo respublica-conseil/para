@@ -63,6 +63,10 @@ module Para
     initializer 'Build components tree' do |app|
       components_config_path = Rails.root.join('config', 'components.rb')
 
+      # Remember the path so the components configuration can rebuild the tree
+      # by itself when auto-reloading after a stale lookup.
+      Para::Component.config.components_config_path = components_config_path
+
       app.config.to_prepare do
         require components_config_path if File.exist?(components_config_path)
       end
