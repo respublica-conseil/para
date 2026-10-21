@@ -47,9 +47,19 @@ module Para
         # imports, that use the cache inside transactions but need other 
         # processes to get their state in real time.
         #
-        Thread.new do
+        # Outside of a transaction, the item is saved with the current connection,
+        # because the thread needs a second connection from the pool while the
+        # current thread keeps its own. When all the pool connections are held by
+        # busy threads, like background jobs that write their status, the thread
+        # waits for a connection until it times out.
+        #
+        if inside_transaction?
+          Thread.new do
+            item.save!
+          end.join
+        else
           item.save!
-        end.join
+        end
 
         # Ensure cached item in RequestStore is up to date
         RequestStore.store[cache_key_for(key)] = item
@@ -59,6 +69,14 @@ module Para
       end
 
       private
+
+      # The pool returns the connection already held by the current thread, or nil,
+      # so we don't check out a connection just to know if a transaction is open.
+      #
+      def inside_transaction?
+        connection = Item.connection_pool.active_connection?
+        connection && connection.transaction_open?
+      end
 
       def clear_expired_keys
         if Item.count > Para.config.database_cache_store_max_items
