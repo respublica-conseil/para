@@ -29,6 +29,6 @@
     "@hotwired/turbo-rails": ">=7.0.0"
   },
   "devDependencies": {
-    "esbuild": "^0.19.8"
+    "esbuild": "^0.28.1"
   }
 }
