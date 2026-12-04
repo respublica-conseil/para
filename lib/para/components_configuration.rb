@@ -1,3 +1,5 @@
+require 'monitor'
+
 module Para
   class ComponentsConfiguration
     class UndefinedComponentTypeError < StandardError; end
@@ -22,26 +24,46 @@ module Para
     #
     attr_accessor :components_config_path
 
+    # Serializes redraws, which can be triggered at runtime by any web server
+    # thread whose component lookup misses (see `resolve_component`). Reentrant
+    # so that a redraw triggered while drawing, in the same thread, can't
+    # deadlock.
+    #
+    DRAW_LOCK = Monitor.new
+
+    # The tree is drawn into a separate list and only swapped in once complete,
+    # because the sections list is shared by every thread : other threads
+    # rendering the admin navigation meanwhile keep reading the previous full
+    # tree instead of an empty or partial one, and a draw failing midway leaves
+    # the previous tree untouched.
+    #
     def draw(&block)
       return unless components_installed?
 
-      Para::LogConfig.with_log_level(:fatal) do
-        log_level = Rails.logger.level
-        Rails.logger.level = :fatal
+      DRAW_LOCK.synchronize do
+        Para::LogConfig.with_log_level(:fatal) do
+          # Restored once done, so a draw nested in this one doesn't make the
+          # outer draw lose its own list.
+          enclosing_drawn_sections = @drawn_sections
+          @drawn_sections = []
 
-        # Reset any previously drawn definitions so re-drawing (e.g. on reload)
-        # rebuilds a clean tree instead of appending duplicates.
-        @sections = []
-        reset!
+          begin
+            eager_load_components!
+            instance_eval(&block)
 
-        eager_load_components!
-        instance_eval(&block)
-        build
+            @sections = @drawn_sections
+          ensure
+            @drawn_sections = enclosing_drawn_sections
+          end
+
+          reset!
+          build
+        end
       end
     end
 
     def section(*args, &block)
-      sections << Section.new(*args, &block)
+      (@drawn_sections || sections) << Section.new(*args, &block)
     end
 
     def sections
