@@ -21,8 +21,14 @@ module Para
       end.sort_by(&:name)
     end
 
+    # A component still stored in the database but missing from the components
+    # tree, even after the tree was rebuilt, was removed from the app's
+    # `config/components.rb` : it's hidden instead of breaking the whole page.
+    #
     def show_component?(component)
       config = Para.components.component_configuration_for(component.identifier)
+      return false unless config
+
       !config.shown_if || instance_exec(&config.shown_if)
     end
 
