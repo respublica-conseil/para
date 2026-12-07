@@ -162,7 +162,30 @@ module Para
       end
     end
 
+    # The tree can be missing a configuration while the component itself resolves
+    # from the database, for instance when the app skipped drawing at boot because
+    # migrations were pending : nothing else would trigger a redraw until restart,
+    # so the tree is rebuilt once before giving up.
+    #
     def component_configuration_for(identifier)
+      configuration = find_component_configuration(identifier)
+      return configuration if configuration || !Para.config.components_auto_reload
+
+      reload!
+      find_component_configuration(identifier)
+    end
+
+    def sections_ids_hash
+      @sections_ids_hash ||= {}.with_indifferent_access
+    end
+
+    def components_ids_hash
+      @components_ids_hash ||= {}.with_indifferent_access
+    end
+
+    private
+
+    def find_component_configuration(identifier)
       sections.each do |section|
         section.components.each do |component|
           # If one of the section component has the searched identifier return it
@@ -178,16 +201,6 @@ module Para
       # Return nil if the identifier was not found
       nil
     end
-
-    def sections_ids_hash
-      @sections_ids_hash ||= {}.with_indifferent_access
-    end
-
-    def components_ids_hash
-      @components_ids_hash ||= {}.with_indifferent_access
-    end
-
-    private
 
     # Drops the stale caches and, when auto-reload is enabled, rebuilds the
     # whole components tree before the lookup is retried.
