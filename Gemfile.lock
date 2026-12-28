@@ -15,7 +15,7 @@ PATH
       kaminari
       paperclip (>= 4.2, < 7.0)
       pg
-      rails (>= 4.0, <= 8.0)
+      rails (>= 4.0, < 8.2)
       rails-i18n
       ransack
       request_store

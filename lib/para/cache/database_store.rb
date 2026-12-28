@@ -20,8 +20,12 @@ module Para
         Item.delete_all
       end
 
-      def delete_entry(key, options)
-        Item.delete_all(key: key)
+      # ActiveSupport calls this method when an entry is deleted, but also when it reads
+      # an expired one. It expects to know whether an entry was actually deleted.
+      #
+      def delete_entry(key, _options = {})
+        RequestStore.store.delete(cache_key_for(key))
+        Item.where(key: key).delete_all.positive?
       end
 
       def read_entry(key, options={})
