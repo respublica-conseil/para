@@ -26,7 +26,7 @@ Gem::Specification.new do |s|
   s.add_dependency 'friendly_id', '~> 5.1'
   s.add_dependency 'kaminari'
   s.add_dependency 'paperclip', '>= 4.2', '< 7.0'
-  s.add_dependency 'rails', '>= 4.0', '<= 8.0'
+  s.add_dependency 'rails', '>= 4.0', '< 8.2'
   s.add_dependency 'rails-i18n'
   s.add_dependency 'ransack'
   s.add_dependency 'request_store'
